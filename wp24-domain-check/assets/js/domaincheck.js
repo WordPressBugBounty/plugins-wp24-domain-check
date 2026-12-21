@@ -291,7 +291,7 @@ jQuery( function( $ ) {
 				}, 2000 );
 			}
 
-			$( ':focus' ).blur();
+			$( ':focus' ).trigger( 'blur' );
 			$( '#dc-result-' + id ).empty();
 
 			var inputString = $( '#dc-domain-' + id ).val().replace( /\s|https?:\/\/(www.)?/g, '' ).toLowerCase();
@@ -710,18 +710,18 @@ jQuery( function( $ ) {
 					}
 					$( classname ).parent().addClass( response.status );
 
-					if ( 'available_probably' == response.status && settings.unsupported.verify && '' != $.trim( response.text ) ) {
+					if ( 'available_probably' == response.status && settings.unsupported.verify && '' != ( response.text || '' ).trim() ) {
 						var link = response.text.replace( '[domain]', response.domain ).replace( '[tld]', response.tld );
 						$( classname + '-whois' ).html( '(<a href="' + link + '">' + settings.unsupported.verifyText + '</a>)' );
 					}
-					else if ( settings.showWhois && '' != $.trim( response.text ) ) {
+					else if ( settings.showWhois && '' != ( response.text || '' ).trim() ) {
 						$( classname + '-whois' ).html( '(<a href="javascript: void(0);" ' + 
 							'onclick="showWhoisInfo(\'' + id + '\', \'' + response.tld + '\'); return false;">' + settings.textWhois + '</a>)' );
 						if ( ! whoisTexts[ id ] )
 							whoisTexts[ id ] = new Array();
 						whoisTexts[ id ][ response.tld ] = response.text;
 					}
-					else if ( 'whois' == settings.mode && '' != $.trim( response.text ) ) {
+					else if ( 'whois' == settings.mode && '' != ( response.text || '' ).trim() ) {
 						$( '#whois-info-' + id ).html( '<pre>' + response.text + '</pre>' );
 					}
 

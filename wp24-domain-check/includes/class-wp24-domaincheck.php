@@ -134,21 +134,43 @@ class WP24_Domain_Check {
 	 * @return void
 	 */
 	public function enqueue_scripts() {
-		// default js file path
-		$js_file_path = plugins_url( 'assets/js/domaincheck.js', dirname( __FILE__ ) );
-
-		// check for js file override in theme
-		if ( file_exists( get_stylesheet_directory() . '/wp24-domain-check/assets/js/domaincheck.js' ) )
-			$js_file_path = get_stylesheet_directory_uri() . '/wp24-domain-check/assets/js/domaincheck.js';
-
 		// just register the scripts, enqueue in shortcode
+		$this->register_script();
+	}
+
+	/**
+	 * Register js script if not already registered.
+	 *
+	 * The shortcode may be executed before "wp_enqueue_scripts" (e.g. by page builders
+	 * rendering the content before wp_head), so it registers the script on demand.
+	 *
+	 * @return void
+	 */
+	private function register_script() {
+		if ( wp_script_is( 'wp24-domaincheck', 'registered' ) )
+			return;
+
 		wp_register_script(
 			'wp24-domaincheck',
-			$js_file_path,
+			$this->get_js_file_path(),
 			array( 'jquery' ),
 			WP24_DOMAIN_CHECK_VERSION,
 			true
 		);
+	}
+
+	/**
+	 * Get js file path, considering an override in the theme.
+	 *
+	 * @return string url of the js file.
+	 */
+	private function get_js_file_path() {
+		// check for js file override in theme
+		if ( file_exists( get_stylesheet_directory() . '/wp24-domain-check/assets/js/domaincheck.js' ) )
+			return get_stylesheet_directory_uri() . '/wp24-domain-check/assets/js/domaincheck.js';
+
+		// default js file path
+		return plugins_url( 'assets/js/domaincheck.js', dirname( __FILE__ ) );
 	}
 
 	/**
@@ -368,7 +390,7 @@ class WP24_Domain_Check {
 			wp_enqueue_script( 'jquery' );
 			// block theme and breakdance builder do not support "wp_add_inline_script", print the script tags directly instead
 			// phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedScript -- printed manually because wp_add_inline_script() output is not supported by these themes/builders.
-			$html = '<script src="' . esc_url( plugins_url( 'assets/js/domaincheck.js', dirname( __FILE__ ) ) ) . '" id="wp24-domaincheck-js"></script>' . PHP_EOL;
+			$html = '<script src="' . esc_url( $this->get_js_file_path() ) . '" id="wp24-domaincheck-js"></script>' . PHP_EOL;
 			if ( boolval( $atts['addjs'] ) )
 				$html .= '<script id="wp24-domaincheck-js-after">' . $js . '</script>' . PHP_EOL;
 			// add html script code to footer
@@ -378,6 +400,8 @@ class WP24_Domain_Check {
 			} );
 		}
 		else {
+			// make sure the script is registered, otherwise the inline script is silently dropped
+			$this->register_script();
 			wp_enqueue_script( 'wp24-domaincheck' );
 			if ( boolval( $atts['addjs'] ) )
 				wp_add_inline_script( 'wp24-domaincheck', $js );

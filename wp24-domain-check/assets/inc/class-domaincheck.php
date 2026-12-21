@@ -107,6 +107,54 @@ class WP24_Domain_Check_Domaincheck {
 	}
 
 	/**
+	 * Find an entity with the given role in a rdap entity list.
+	 *
+	 * @param array|null $entities
+	 * @param string $role
+	 * @return object|null Entity object or null if there is none.
+	 */
+	private function rdap_entity( $entities, $role ) {
+		if ( ! is_array( $entities ) )
+			return null;
+
+		foreach ( $entities as $entity ) {
+			if ( ! isset( $entity->roles ) || ! is_array( $entity->roles ) )
+				continue;
+			if ( in_array( $role, $entity->roles ) )
+				return $entity;
+		}
+
+		return null;
+	}
+
+	/**
+	 * Read a property from the jCard (vcardArray) of a rdap entity.
+	 *
+	 * A jCard property is an array of name, parameters, type and value, e.g.
+	 * array( 'email', array(), 'text', 'abuse@example.com' ).
+	 *
+	 * @param object|null $entity
+	 * @param string $property_name
+	 * @return string Property value, empty string if it is missing.
+	 */
+	private function rdap_vcard( $entity, $property_name ) {
+		if ( ! isset( $entity->vcardArray[1] ) || ! is_array( $entity->vcardArray[1] ) )
+			return '';
+
+		foreach ( $entity->vcardArray[1] as $property ) {
+			if ( ! isset( $property[0] ) || ! isset( $property[3] ) )
+				continue;
+			if ( $property_name != $property[0] || ! is_string( $property[3] ) )
+				continue;
+
+			// phone numbers are uris like "tel:+1.2345678"
+			return trim( preg_replace( '/^tel:/', '', $property[3] ) );
+		}
+
+		return '';
+	}
+
+	/**
 	 * Query a rdap server.
 	 *
 	 * @param string $domain
@@ -119,16 +167,36 @@ class WP24_Domain_Check_Domaincheck {
 
 		$request_url = 'https://' . $rdapserver . '/domain/' . rawurlencode( $domain . '.' . $tld );
 
-		// get response and http status code
-		$response = wp_remote_get( $request_url, array(
+		$request_args = array(
 			'timeout'    => 15,
 			'user-agent' => 'WP24 Domain Check/' . WP24_DOMAIN_CHECK_VERSION . '; ' . home_url(),
-		) );
+		);
+
+		// true if the status code was recovered with a head request and no body is available
+		$head_only = false;
+
+		// get response and http status code
+		$response = wp_remote_get( $request_url, $request_args );
 
 		if ( is_wp_error( $response ) ) {
-			$array_result['status'] = 'error';
-			$array_result['text'] = $response->get_error_message();
-			return $array_result;
+			/*
+			 * Some registries (Verisign for .com, .net and .cc among them) send the
+			 * status line of a 404 and then close the TLS connection without
+			 * finishing the response body. cURL treats that as a transfer error, so
+			 * wp_remote_get() returns a WP_Error and the status code is lost - a
+			 * free domain would be reported as an error. A head request has no body
+			 * that could be truncated and still returns the correct status code.
+			 */
+			$head_response = wp_remote_head( $request_url, $request_args );
+
+			if ( is_wp_error( $head_response ) ) {
+				$array_result['status'] = 'error';
+				$array_result['text'] = $response->get_error_message();
+				return $array_result;
+			}
+
+			$response = $head_response;
+			$head_only = true;
 		}
 
 		$http_status_code = wp_remote_retrieve_response_code( $response );
@@ -152,6 +220,11 @@ class WP24_Domain_Check_Domaincheck {
 				$array_result['text'] = 'Error ' . $http_status_code;
 			}
 		}
+		else if ( $head_only ) {
+			// a head request carries no body to extract whois data from,
+			// but the status code already proves the domain is registered
+			$array_result['status'] = 'registered';
+		}
 		else {
 			$json = json_decode( wp_remote_retrieve_body( $response ) );
 			if ( is_null( $json ) || ! isset( $json->ldhName ) ) {
@@ -161,14 +234,49 @@ class WP24_Domain_Check_Domaincheck {
 			else {
 				// extract the whois data
 				$string = 'Domain: ' . $json->ldhName . PHP_EOL;
-				if ( isset( $json->status[0] ) )
-					$string .= 'Status: ' . $json->status[0] . PHP_EOL;
+
+				if ( ! empty( $json->handle ) )
+					$string .= 'Registry Domain ID: ' . $json->handle . PHP_EOL;
+
+				// a domain can carry several status values, list them all
+				if ( isset( $json->status ) && is_array( $json->status ) )
+					foreach ( $json->status as $s )
+						$string .= 'Status: ' . $s . PHP_EOL;
+
+				$registrar = self::rdap_entity( isset( $json->entities ) ? $json->entities : null, 'registrar' );
+				if ( null !== $registrar ) {
+					$registrar_name = self::rdap_vcard( $registrar, 'fn' );
+					if ( '' != $registrar_name ) {
+						$string .= 'Registrar: ' . $registrar_name;
+						if ( ! empty( $registrar->handle ) )
+							$string .= ' (IANA ID: ' . $registrar->handle . ')';
+						$string .= PHP_EOL;
+					}
+
+					// the abuse contact is nested inside the registrar entity
+					$abuse = self::rdap_entity( isset( $registrar->entities ) ? $registrar->entities : null, 'abuse' );
+					if ( null !== $abuse ) {
+						$abuse_email = self::rdap_vcard( $abuse, 'email' );
+						if ( '' != $abuse_email )
+							$string .= 'Registrar Abuse Contact Email: ' . $abuse_email . PHP_EOL;
+						$abuse_phone = self::rdap_vcard( $abuse, 'tel' );
+						if ( '' != $abuse_phone )
+							$string .= 'Registrar Abuse Contact Phone: ' . $abuse_phone . PHP_EOL;
+					}
+				}
+
 				if ( isset( $json->nameservers ) )
 					foreach ( $json->nameservers as $s )
-						$string .= ucfirst( $s->objectClassName ) . ': ' . $s->ldhName . PHP_EOL;
+						if ( isset( $s->ldhName ) )
+							$string .= ucfirst( $s->objectClassName ) . ': ' . $s->ldhName . PHP_EOL;
+
+				if ( isset( $json->secureDNS->delegationSigned ) )
+					$string .= 'DNSSEC: ' . ( $json->secureDNS->delegationSigned ? 'signedDelegation' : 'unsigned' ) . PHP_EOL;
+
 				if ( isset( $json->events ) )
 					foreach ( $json->events as $s )
-						$string .= ucfirst( $s->eventAction ) . ': ' . $s->eventDate . PHP_EOL;
+						if ( isset( $s->eventAction ) && isset( $s->eventDate ) )
+							$string .= ucfirst( $s->eventAction ) . ': ' . $s->eventDate . PHP_EOL;
 
 				$array_result['status'] = 'registered';
 				$array_result['text'] = $string;
@@ -238,7 +346,7 @@ class WP24_Domain_Check_Domaincheck {
 				// check for custom whois server
 				$row = $wpdb->get_row( $wpdb->prepare( "SELECT host, status_free FROM {$wpdb->prefix}wp24_whois_servers WHERE tld = %s", $tld ) );
 				if ( null !== $row ) {
-					if ( 'rdap' == substr( $row->host, 0, 4 ) ) {
+					if ( false !== strpos( $row->host, 'rdap' ) ) {
 						// use rdap (registration data access protocol)
 						$rdap_result = self::rdap( $domain, $tld, $row->host );
 						$json_result = array_merge( $json_result, $rdap_result );
@@ -278,7 +386,7 @@ class WP24_Domain_Check_Domaincheck {
 					$func_result = WP24_Domain_Check_Whoisfunctions::$func( $domain, $tld );
 					$json_result = array_merge( $json_result, $func_result );
 				}
-				else if ( 'rdap' == substr( $whoisserver['host'], 0, 4 ) ) {
+				else if ( false !== strpos( $whoisserver['host'], 'rdap' ) ) {
 					// use rdap (registration data access protocol)
 					$rdap_result = self::rdap( $domain, $tld, $whoisserver['host'] );
 					$json_result = array_merge( $json_result, $rdap_result );

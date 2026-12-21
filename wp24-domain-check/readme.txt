@@ -3,8 +3,8 @@ Contributors: wp24dotorg
 Donate link: https://wp24.org/donate
 Tags: domaincheck, domain check, domain checker, domain, whois
 Requires at least: 5.0
-Tested up to: 7.1
-Stable tag: 1.12.1
+Tested up to: 7.2
+Stable tag: 1.12.2
 Requires PHP: 7.4.0
 License: GPLv2
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -52,6 +52,13 @@ WP24 Domain Check allows users to check domains if they are free for registratio
 13. Captcha
 
 == Changelog ==
+
+= 1.12.2 =
+* Prepared for jQuery 4
+* Improved RDAP server detection
+* More whois information from RDAP responses
+* Fixed free domains reported as error on some RDAP servers
+* Fixed missing domain check form with page builders rendering the content early (e.g. Kubio)
 
 = 1.12.1 =
 * Security fixes
